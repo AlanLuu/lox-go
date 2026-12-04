@@ -86,6 +86,18 @@ HTML node objects have the following methods and fields associated with them:
 - `HTML node.tagNodesByAttrKeysNotAny(attrKeyStrs...)`
 - `HTML node.tagNodesByAttrKeyVal(keyStr, valueStr)`
 - `HTML node.tagNodesByAttrKeyValIter(keyStr, valueStr)`
+- `HTML node.tagNodesByID(idStr)`
+- `HTML node.tagNodesByIDIter(idStr)`
+- `HTML node.tagNodesByIDAll(idStrs...)`
+- `HTML node.tagNodesByIDAny(idStrs...)`
+- `HTML node.tagNodesByIDNotAll(idStrs...)`
+- `HTML node.tagNodesByIDNotAny(idStrs...)`
+- `HTML node.tagNodesByClass(classStr)`
+- `HTML node.tagNodesByClassIter(classStr)`
+- `HTML node.tagNodesByClassAll(classStrs...)`
+- `HTML node.tagNodesByClassAny(classStrs...)`
+- `HTML node.tagNodesByClassNotAll(classStrs...)`
+- `HTML node.tagNodesByClassNotAny(classStrs...)`
 - `HTML node.tagNodesByName(nameStr)`
 - `HTML node.tagNodesByNameIter(nameStr)`
 - `HTML node.tagNodesNoAttrs()`

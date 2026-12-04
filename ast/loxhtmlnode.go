@@ -175,6 +175,121 @@ func (l *LoxHTMLNode) Get(name *token.Token) (any, error) {
 		}
 		return htmlNode, nil
 	}
+	tagNodesByAttr := func(attrKey string, matches func(string) bool) *LoxList {
+		tagNodes := list.NewList[any]()
+		l.forEachDescendent(func(n *html.Node) {
+			if n.Type == html.ElementNode {
+				for _, attr := range n.Attr {
+					if attr.Key == attrKey && matches(attr.Val) {
+						tagNodes.Add(NewLoxHTMLNode(n))
+						break
+					}
+				}
+			}
+		})
+		return NewLoxList(tagNodes)
+	}
+	tagNodesByAttrIter := func(attrKey string, matches func(string) bool) *LoxIterator {
+		stack := list.NewList[*html.Node]()
+		stack.Add(l.current)
+		firstIteration := true
+		condition := func() bool {
+			e := stack.Peek()
+			if e.Type != html.ElementNode {
+				return false
+			}
+			for _, attr := range e.Attr {
+				if attr.Key == attrKey && matches(attr.Val) {
+					return true
+				}
+			}
+			return false
+		}
+		iterator := ProtoIterator{}
+		iterator.hasNextMethod = func() bool {
+			if !firstIteration && condition() {
+				stack.Add(stack.Peek().FirstChild)
+				for len(stack) > 0 && stack.Peek() == nil {
+					stack.Pop()
+					if len(stack) > 0 && stack.Peek() != nil {
+						stack[len(stack)-1] = stack.Peek().NextSibling
+					}
+				}
+			}
+			for len(stack) > 0 && !condition() {
+				if !firstIteration {
+					stack.Add(stack.Peek().FirstChild)
+				} else {
+					firstIteration = false
+				}
+				for len(stack) > 0 && stack.Peek() == nil {
+					stack.Pop()
+					if len(stack) > 0 && stack.Peek() != nil {
+						stack[len(stack)-1] = stack.Peek().NextSibling
+					}
+				}
+			}
+			if firstIteration {
+				firstIteration = false
+			}
+			return len(stack) > 0
+		}
+		iterator.nextMethod = func() any {
+			return NewLoxHTMLNode(stack.Peek())
+		}
+		return NewLoxIterator(iterator)
+	}
+	tagNodesByAttrValues := func(attrKey string, values map[string]struct{}, all, negate, classTokens bool) *LoxList {
+		tagNodes := list.NewList[any]()
+		l.forEachDescendent(func(n *html.Node) {
+			if n.Type != html.ElementNode {
+				return
+			}
+			matchedValues := make(map[string]struct{}, len(values))
+			for _, attr := range n.Attr {
+				if attr.Key != attrKey {
+					continue
+				}
+				if classTokens {
+					for className := range strings.FieldsSeq(attr.Val) {
+						if _, ok := values[className]; ok {
+							matchedValues[className] = struct{}{}
+						}
+					}
+				} else if _, ok := values[attr.Val]; ok {
+					matchedValues[attr.Val] = struct{}{}
+				}
+			}
+			matches := len(matchedValues) > 0
+			if all {
+				matches = len(matchedValues) == len(values)
+			}
+			if negate {
+				matches = !matches
+			}
+			if matches {
+				tagNodes.Add(NewLoxHTMLNode(n))
+			}
+		})
+		return NewLoxList(tagNodes)
+	}
+	tagNodeSearchValues := func(methodName string, args list.List[any]) (map[string]struct{}, error) {
+		if len(args) == 0 {
+			return nil, loxerror.RuntimeError(name, "Expected at least 1 argument but got 0.")
+		}
+		values := make(map[string]struct{}, len(args))
+		for i, arg := range args {
+			if loxStr, ok := arg.(*LoxString); ok {
+				values[loxStr.str] = struct{}{}
+			} else {
+				return nil, loxerror.RuntimeError(
+					name,
+					fmt.Sprintf("Argument number %v in 'HTML node.%v' must be a string.", i+1, methodName),
+				)
+			}
+		}
+		return values, nil
+	}
 	switch lexemeName {
 	case "ancestors":
 		return htmlNodeFunc(0, func(_ *Interpreter, _ list.List[any]) (any, error) {
@@ -855,6 +970,78 @@ func (l *LoxHTMLNode) Get(name *token.Token) (any, error) {
 				return NewLoxHTMLNode(htmlNode)
 			}
 			return NewLoxIterator(iterator), nil
+		})
+	case "tagNodesByID":
+		return htmlNodeFunc(1, func(_ *Interpreter, args list.List[any]) (any, error) {
+			if loxStr, ok := args[0].(*LoxString); ok {
+				id := loxStr.str
+				return tagNodesByAttr(
+					"id",
+					func(value string) bool { return value == id },
+				), nil
+			}
+			return argMustBeType("string")
+		})
+	case "tagNodesByIDIter":
+		return htmlNodeFunc(1, func(_ *Interpreter, args list.List[any]) (any, error) {
+			if loxStr, ok := args[0].(*LoxString); ok {
+				id := loxStr.str
+				return tagNodesByAttrIter(
+					"id",
+					func(value string) bool { return value == id },
+				), nil
+			}
+			return argMustBeType("string")
+		})
+	case "tagNodesByIDAll", "tagNodesByIDAny", "tagNodesByIDNotAll", "tagNodesByIDNotAny":
+		return htmlNodeFunc(-1, func(_ *Interpreter, args list.List[any]) (any, error) {
+			values, err := tagNodeSearchValues(lexemeName, args)
+			if err != nil {
+				return nil, err
+			}
+			all := strings.HasSuffix(lexemeName, "All")
+			negate := strings.Contains(lexemeName, "Not")
+			return tagNodesByAttrValues("id", values, all, negate, false), nil
+		})
+	case "tagNodesByClass":
+		return htmlNodeFunc(1, func(_ *Interpreter, args list.List[any]) (any, error) {
+			if loxStr, ok := args[0].(*LoxString); ok {
+				class := loxStr.str
+				return tagNodesByAttr("class", func(value string) bool {
+					for className := range strings.FieldsSeq(value) {
+						if className == class {
+							return true
+						}
+					}
+					return false
+				}), nil
+			}
+			return argMustBeType("string")
+		})
+	case "tagNodesByClassIter":
+		return htmlNodeFunc(1, func(_ *Interpreter, args list.List[any]) (any, error) {
+			if loxStr, ok := args[0].(*LoxString); ok {
+				class := loxStr.str
+				return tagNodesByAttrIter("class", func(value string) bool {
+					for className := range strings.FieldsSeq(value) {
+						if className == class {
+							return true
+						}
+					}
+					return false
+				}), nil
+			}
+			return argMustBeType("string")
+		})
+	case "tagNodesByClassAll", "tagNodesByClassAny", "tagNodesByClassNotAll", "tagNodesByClassNotAny":
+		return htmlNodeFunc(-1, func(_ *Interpreter, args list.List[any]) (any, error) {
+			values, err := tagNodeSearchValues(lexemeName, args)
+			if err != nil {
+				return nil, err
+			}
+			all := strings.HasSuffix(lexemeName, "All")
+			negate := strings.Contains(lexemeName, "Not")
+			return tagNodesByAttrValues("class", values, all, negate, true), nil
 		})
 	case "tagNodesByName":
 		return htmlNodeFunc(1, func(_ *Interpreter, args list.List[any]) (any, error) {
