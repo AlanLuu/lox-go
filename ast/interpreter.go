@@ -176,6 +176,8 @@ func (i *Interpreter) evaluate(expr any) (any, error) {
 		return i.visitLoopStmt(expr)
 	case Print:
 		return i.visitPrintingStmt(expr)
+	case Range:
+		return i.visitRangeExpr(expr)
 	case Repeat:
 		return i.visitRepeatStmt(expr)
 	case Return:
@@ -2456,6 +2458,147 @@ func (i *Interpreter) visitPrintingStmt(stmt Print) (any, error) {
 		}
 	}
 	return nil, nil
+}
+
+func (i *Interpreter) visitRangeExpr(expr Range) (any, error) {
+	startExpr, startExprErr := i.evaluate(expr.Start)
+	if startExprErr != nil {
+		return nil, startExprErr
+	}
+	stopExpr, stopExprErr := i.evaluate(expr.Stop)
+	if stopExprErr != nil {
+		return nil, stopExprErr
+	}
+	hasStep := false
+	var stepExpr any
+	if expr.Step != nil {
+		hasStep = true
+		var stepExprErr error
+		stepExpr, stepExprErr = i.evaluate(expr.Step)
+		if stepExprErr != nil {
+			return nil, stepExprErr
+		}
+	}
+
+	type tuple struct {
+		num    int64
+		bigNum *big.Int
+	}
+	var startTuple, stopTuple, stepTuple tuple
+	isBigNumField := false
+	switch start := startExpr.(type) {
+	case int64:
+		startTuple.num = start
+	case *big.Int:
+		startTuple.bigNum = start
+		isBigNumField = true
+	default:
+		return nil, loxerror.RuntimeError(expr.RangeToken,
+			"First value in range expression must evaluate to an integer or bigint, "+
+				"not "+getType(start)+".")
+	}
+	switch stop := stopExpr.(type) {
+	case int64:
+		stopTuple.num = stop
+	case *big.Int:
+		stopTuple.bigNum = stop
+		isBigNumField = true
+	default:
+		return nil, loxerror.RuntimeError(expr.RangeToken,
+			"Second value in range expression must evaluate to an integer or bigint, "+
+				"not "+getType(stop)+".")
+	}
+	if hasStep {
+		switch step := stepExpr.(type) {
+		case int64:
+			stepTuple.num = step
+		case *big.Int:
+			stepTuple.bigNum = step
+			isBigNumField = true
+		default:
+			return nil, loxerror.RuntimeError(expr.RangeToken,
+				"Third value in range expression must evaluate to an integer or bigint, "+
+					"not "+getType(step)+".")
+		}
+	} else {
+		stepTuple.num = 1
+	}
+
+	if isBigNumField {
+		stepTuplePrevBigNum := stepTuple.bigNum
+		for _, t := range [...]*tuple{&startTuple, &stopTuple, &stepTuple} {
+			if t.bigNum == nil {
+				t.bigNum = big.NewInt(t.num)
+			}
+		}
+		if stepTuple.bigNum.Cmp(bigint.Zero) == 0 {
+			if stepTuplePrevBigNum == nil {
+				return nil, loxerror.RuntimeError(expr.RangeToken,
+					"Third value in bigrange expression cannot evaluate to 0.")
+			}
+			return nil, loxerror.RuntimeError(expr.RangeToken,
+				"Third value in bigrange expression cannot evaluate to 0n.")
+		}
+		if expr.Inclusive {
+			stopNum := new(big.Int)
+			cmpResult1 := stopTuple.bigNum.Cmp(startTuple.bigNum)
+			cmpResult2 := stepTuple.bigNum.Cmp(bigint.Zero)
+			switch {
+			case cmpResult1 < 0, cmpResult1 == 0 && cmpResult2 < 0:
+				stopNum.Sub(stopTuple.bigNum, bigint.One)
+			default:
+				if cmpResult2 == 0 {
+					break
+				}
+				stopNum.Add(stopTuple.bigNum, bigint.One)
+			}
+			return NewLoxBigRange(
+				startTuple.bigNum,
+				stopNum,
+				stepTuple.bigNum,
+			), nil
+		}
+		return NewLoxBigRange(
+			startTuple.bigNum,
+			stopTuple.bigNum,
+			stepTuple.bigNum,
+		), nil
+	}
+
+	if hasStep && stepTuple.num == 0 {
+		return nil, loxerror.RuntimeError(expr.RangeToken,
+			"Third value in range expression cannot evaluate to 0.")
+	}
+	if expr.Inclusive {
+		var stopNum int64
+		switch {
+		case stopTuple.num < startTuple.num, stopTuple.num == startTuple.num && stepTuple.num < 0:
+			if stopTuple.num == ^((1 << 63) - 1) {
+				return nil, loxerror.RuntimeError(expr.RangeToken,
+					"Second value in inclusive range expression cannot evaluate to Integer.MIN.")
+			}
+			stopNum = stopTuple.num - 1
+		default:
+			if stepTuple.num == 0 {
+				break
+			}
+			if stopTuple.num == (1<<63)-1 {
+				return nil, loxerror.RuntimeError(expr.RangeToken,
+					"Second value in inclusive range expression cannot evaluate to Integer.MAX.")
+			}
+			stopNum = stopTuple.num + 1
+		}
+		return NewLoxRange(
+			startTuple.num,
+			stopNum,
+			stepTuple.num,
+		), nil
+	}
+	return NewLoxRange(
+		startTuple.num,
+		stopTuple.num,
+		stepTuple.num,
+	), nil
 }
 
 func (i *Interpreter) visitRepeatStmt(stmt Repeat) (any, error) {

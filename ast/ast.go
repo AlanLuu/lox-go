@@ -166,6 +166,14 @@ type Print struct {
 	Stderr     bool
 }
 
+type Range struct {
+	Start      Expr
+	Stop       Expr
+	Step       Expr
+	Inclusive  bool
+	RangeToken *token.Token
+}
+
 type Repeat struct {
 	Expression  Expr
 	Body        Stmt

@@ -99,7 +99,7 @@ func (sc *Scanner) addToken(tokenType token.TokenType, literal any, quote byte) 
 }
 
 func (sc *Scanner) handleNumber() error {
-	digitSeparator := '_'
+	const digitSeparator = '_'
 	isBinaryNum := false
 	isHexNum := false
 	isOctalNum := false
@@ -138,7 +138,15 @@ func (sc *Scanner) handleNumber() error {
 	}
 
 	numHasDot := false
+	half_ellipsis_jumped := false
 	if sc.peek() == '.' {
+		sc.advance()
+		if sc.peek() == '.' {
+			half_ellipsis_jumped = true
+			sc.currentIndex--
+			goto half_ellipsis_1
+		}
+		sc.currentIndex--
 		unexpectedDotIn := func(numType string) error {
 			return loxerror.GiveError(sc.lineNum, "", "Unexpected '.' in "+numType)
 		}
@@ -161,8 +169,12 @@ func (sc *Scanner) handleNumber() error {
 		}
 	}
 
+half_ellipsis_1:
 	bigNum := false
 	scientific := false
+	if half_ellipsis_jumped {
+		goto half_ellipsis_2
+	}
 	switch sc.peek() {
 	case 'e', 'E':
 		if isBinaryNum || isHexNum || isOctalNum {
@@ -191,6 +203,7 @@ func (sc *Scanner) handleNumber() error {
 		sc.advance()
 	}
 
+half_ellipsis_2:
 	numStr := string(sc.sourceRunes[sc.startIndex:sc.currentIndex])
 	invalidLiteral := func(numType string) error {
 		return loxerror.GiveError(sc.lineNum, "", "Invalid "+numType+" literal")
@@ -393,12 +406,10 @@ func (sc *Scanner) scanToken() error {
 		if sc.match('.') {
 			if sc.match('.') {
 				addToken(token.ELLIPSIS)
+			} else if sc.match('=') {
+				addToken(token.HALF_ELLIPSIS_EQUALS)
 			} else {
-				sc.currentIndex--
-				addToken(token.DOT)
-				sc.currentIndex++
-				addToken(token.DOT)
-				foundDot = true
+				addToken(token.HALF_ELLIPSIS)
 			}
 		} else {
 			addToken(token.DOT)

@@ -62,7 +62,7 @@ func (p *Parser) assertStatement() (Stmt, error) {
 }
 
 func (p *Parser) assignment() (Expr, error) {
-	expr, exprErr := p.or()
+	expr, exprErr := p.rangeOperator()
 	if exprErr != nil {
 		return nil, exprErr
 	}
@@ -1180,6 +1180,41 @@ func (p *Parser) printStatement(newLine bool, stderr bool) (Stmt, error) {
 		Expression: value,
 		NewLine:    newLine,
 		Stderr:     stderr,
+	}, nil
+}
+
+func (p *Parser) rangeOperator() (Expr, error) {
+	startExpr, startExprErr := p.or()
+	if startExprErr != nil {
+		return nil, startExprErr
+	}
+	inclusive := false
+	switch {
+	case p.match(token.HALF_ELLIPSIS):
+	case p.match(token.HALF_ELLIPSIS_EQUALS):
+		inclusive = true
+	default:
+		return startExpr, nil
+	}
+	rangeToken := p.previous()
+	stopExpr, stopExprErr := p.or()
+	if stopExprErr != nil {
+		return nil, stopExprErr
+	}
+	var stepExpr Expr
+	if p.match(token.HALF_ELLIPSIS) {
+		var stepExprErr error
+		stepExpr, stepExprErr = p.or()
+		if stepExprErr != nil {
+			return nil, stepExprErr
+		}
+	}
+	return Range{
+		Start:      startExpr,
+		Stop:       stopExpr,
+		Step:       stepExpr,
+		Inclusive:  inclusive,
+		RangeToken: rangeToken,
 	}, nil
 }
 

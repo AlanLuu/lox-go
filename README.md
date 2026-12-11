@@ -55,6 +55,8 @@ This will create an executable binary called `lox` on Linux/macOS and `lox.exe` 
         - If `a` or `b` are floats, they are converted into integers before the bitwise operation
         - Unlike in C, the precedence of the bitwise operators is higher than the precedence of the comparison operators, so `a & b == value` is equivalent to `(a & b) == value`
     - The ternary operator `a ? b : c`, which evaluates to `b` if `a` is a truthy value and `c` otherwise
+    - Range syntax `a..b` and `a..b..c`, which evaluates to `range(a, b, 1)` and `range(a, b, c)` respectively
+        - Inclusive range syntax `a..=b` and `a..=b..c` as well
 - Division by 0 results in `Infinity`, which uses Go's `math.Inf()` under the hood
     - `Infinity` literals are supported using the identifier "Infinity"
 - Performing a binary operation that isn't supported between two types results in `NaN`, which stands for "not-a-number", using Go's `math.NaN()` under the hood

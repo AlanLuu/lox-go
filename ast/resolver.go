@@ -90,6 +90,8 @@ func (r *Resolver) resolveExpr(expr Expr) error {
 		return nil
 	case Logical:
 		return r.visitLogicalExpr(expr)
+	case Range:
+		return r.visitRangeExpr(expr)
 	case Set:
 		return r.visitSetExpr(expr)
 	case SetObject:
@@ -455,6 +457,18 @@ func (r *Resolver) visitLogicalExpr(expr Logical) error {
 
 func (r *Resolver) visitPrintStmt(stmt Print) error {
 	return r.resolveExpr(stmt.Expression)
+}
+
+func (r *Resolver) visitRangeExpr(expr Range) error {
+	resolveErr := r.resolveExpr(expr.Start)
+	if resolveErr != nil {
+		return resolveErr
+	}
+	resolveErr = r.resolveExpr(expr.Stop)
+	if resolveErr != nil {
+		return resolveErr
+	}
+	return r.resolveExpr(expr.Step)
 }
 
 func (r *Resolver) visitRepeatStmt(stmt Repeat) error {
