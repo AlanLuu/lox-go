@@ -68,6 +68,8 @@ func (r *Resolver) resolveExpr(expr Expr) error {
 	switch expr := expr.(type) {
 	case Assign:
 		return r.visitAssignExpr(expr)
+	case CompoundAssign:
+		return r.visitCompoundAssignExpr(expr)
 	case Binary:
 		return r.visitBinaryExpr(expr)
 	case BigNum:
@@ -94,6 +96,10 @@ func (r *Resolver) resolveExpr(expr Expr) error {
 		return r.visitRangeExpr(expr)
 	case Set:
 		return r.visitSetExpr(expr)
+	case CompoundSet:
+		return r.visitCompoundSetExpr(expr)
+	case CompoundSetObject:
+		return r.visitCompoundSetObjectExpr(expr)
 	case SetObject:
 		return r.visitSetExpr(expr.Set)
 	case Spread:
@@ -202,6 +208,15 @@ func (r *Resolver) visitAssertStmt(stmt Assert) error {
 }
 
 func (r *Resolver) visitAssignExpr(expr Assign) error {
+	resolveErr := r.resolveExpr(expr.Value)
+	if resolveErr != nil {
+		return resolveErr
+	}
+	r.resolveLocal(expr, expr.Name)
+	return nil
+}
+
+func (r *Resolver) visitCompoundAssignExpr(expr CompoundAssign) error {
 	resolveErr := r.resolveExpr(expr.Value)
 	if resolveErr != nil {
 		return resolveErr
@@ -526,6 +541,22 @@ func (r *Resolver) visitSetExpr(expr Set) error {
 		return resolveErr
 	}
 	return r.resolveExpr(expr.Object)
+}
+
+func (r *Resolver) visitCompoundSetExpr(expr CompoundSet) error {
+	resolveErr := r.resolveExpr(expr.Object)
+	if resolveErr != nil {
+		return resolveErr
+	}
+	return r.resolveExpr(expr.Value)
+}
+
+func (r *Resolver) visitCompoundSetObjectExpr(expr CompoundSetObject) error {
+	resolveErr := r.resolveExpr(expr.Object)
+	if resolveErr != nil {
+		return resolveErr
+	}
+	return r.resolveExpr(expr.Value)
 }
 
 func (r *Resolver) visitSpreadExpr(expr Spread) error {

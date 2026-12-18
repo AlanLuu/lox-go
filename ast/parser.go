@@ -67,11 +67,47 @@ func (p *Parser) assignment() (Expr, error) {
 		return nil, exprErr
 	}
 
-	if p.match(token.EQUAL) {
-		equals := p.previous()
+	if p.match(
+		token.EQUAL,
+		token.PLUS_EQUAL,
+		token.MINUS_EQUAL,
+		token.STAR_EQUAL,
+		token.SLASH_EQUAL,
+		token.PERCENT_EQUAL,
+		token.DOUBLE_STAR_EQUAL,
+		token.DOUBLE_LESS_EQUAL,
+		token.DOUBLE_GREATER_EQUAL,
+		token.AMPERSAND_EQUAL,
+		token.CARET_EQUAL,
+		token.PIPE_EQUAL,
+		token.AND_EQUAL,
+		token.OR_EQUAL,
+	) {
+		operator := p.previous()
 		value, valueErr := p.assignment()
 		if valueErr != nil {
 			return nil, valueErr
+		}
+		if operator.TokenType != token.EQUAL {
+			switch expr := expr.(type) {
+			case Variable:
+				return CompoundAssign{Name: expr.Name, Operator: operator, Value: value}, nil
+			case Get:
+				return CompoundSet{
+					Object:   expr.Object,
+					Name:     expr.Name,
+					Operator: operator,
+					Value:    value,
+				}, nil
+			case Index:
+				return CompoundSetObject{
+					Object:   expr,
+					Name:     expr.Bracket,
+					Operator: operator,
+					Value:    value,
+				}, nil
+			}
+			return nil, p.error(operator, "Invalid assignment target.")
 		}
 		switch expr := expr.(type) {
 		case Variable:
@@ -90,7 +126,7 @@ func (p *Parser) assignment() (Expr, error) {
 			}
 			return SetObject{set}, nil
 		}
-		return nil, p.error(equals, "Invalid assignment target.")
+		return nil, p.error(operator, "Invalid assignment target.")
 	}
 
 	return expr, nil
@@ -590,7 +626,11 @@ func (p *Parser) expressionStatement() (Stmt, error) {
 	_, isAssign := expr.(Assign)
 	_, isSet := expr.(Set)
 	_, isSetObject := expr.(SetObject)
-	if !util.StdinFromTerminal() || isAssign || isSet || isSetObject {
+	_, isCompoundAssign := expr.(CompoundAssign)
+	_, isCompoundSet := expr.(CompoundSet)
+	_, isCompoundSetObject := expr.(CompoundSetObject)
+	if !util.StdinFromTerminal() || isAssign || isSet || isSetObject ||
+		isCompoundAssign || isCompoundSet || isCompoundSetObject {
 		_, consumeErr := p.consume(token.SEMICOLON, "Expected ';' after expression.")
 		if consumeErr != nil {
 			return nil, consumeErr

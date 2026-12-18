@@ -404,11 +404,11 @@ func (sc *Scanner) scanToken() error {
 		addToken(token.COMMA)
 	case '.':
 		if sc.match('.') {
-			if sc.match('.') {
+			if sc.match('.') { //Handle "..."
 				addToken(token.ELLIPSIS)
-			} else if sc.match('=') {
+			} else if sc.match('=') { //Handle "..="
 				addToken(token.HALF_ELLIPSIS_EQUALS)
-			} else {
+			} else { //Handle ".."
 				addToken(token.HALF_ELLIPSIS)
 			}
 		} else {
@@ -418,28 +418,58 @@ func (sc *Scanner) scanToken() error {
 	case '?':
 		addToken(token.QUESTION)
 	case '&':
-		if sc.match('&') { //handle "&&"
-			addToken(token.AND)
+		if sc.match('&') {
+			if sc.match('=') { //Handle "&&="
+				addToken(token.AND_EQUAL)
+			} else { //Handle "&&"
+				addToken(token.AND)
+			}
+		} else if sc.match('=') { //Handle "&="
+			addToken(token.AMPERSAND_EQUAL)
 		} else {
 			addToken(token.AMPERSAND)
 		}
 	case '|':
-		if sc.match('|') { //handle "||"
-			addToken(token.OR)
+		if sc.match('|') { //Handle "||"
+			if sc.match('=') { //Handle "||="
+				addToken(token.OR_EQUAL)
+			} else { //Handle "||"
+				addToken(token.OR)
+			}
+		} else if sc.match('=') { //Handle "|="
+			addToken(token.PIPE_EQUAL)
 		} else {
 			addToken(token.PIPE)
 		}
 	case '^':
-		addToken(token.CARET)
+		if sc.match('=') { //Handle "^="
+			addToken(token.CARET_EQUAL)
+		} else {
+			addToken(token.CARET)
+		}
 	case '-':
-		addToken(token.MINUS)
+		if sc.match('=') { //Handle "-="
+			addToken(token.MINUS_EQUAL)
+		} else {
+			addToken(token.MINUS)
+		}
 	case '+':
-		addToken(token.PLUS)
+		if sc.match('=') { //Handle "+="
+			addToken(token.PLUS_EQUAL)
+		} else {
+			addToken(token.PLUS)
+		}
 	case ';':
 		addToken(token.SEMICOLON)
 	case '*':
 		if sc.match('*') {
-			addToken(token.DOUBLE_STAR)
+			if sc.match('=') { //Handle "**="
+				addToken(token.DOUBLE_STAR_EQUAL)
+			} else { //Handle "**"
+				addToken(token.DOUBLE_STAR)
+			}
+		} else if sc.match('=') { //Handle "*="
+			addToken(token.STAR_EQUAL)
 		} else {
 			addToken(token.STAR)
 		}
@@ -460,18 +490,26 @@ func (sc *Scanner) scanToken() error {
 			addToken(token.EQUAL)
 		}
 	case '<':
-		if sc.match('=') { //handle "<="
+		if sc.match('<') {
+			if sc.match('=') { //Handle "<<="
+				addToken(token.DOUBLE_LESS_EQUAL)
+			} else { //Handle "<<"
+				addToken(token.DOUBLE_LESS)
+			}
+		} else if sc.match('=') { //Handle "<="
 			addToken(token.LESS_EQUAL)
-		} else if sc.match('<') { //handle "<<"
-			addToken(token.DOUBLE_LESS)
 		} else {
 			addToken(token.LESS)
 		}
 	case '>':
-		if sc.match('=') { //handle ">="
+		if sc.match('>') {
+			if sc.match('=') { //Handle ">>="
+				addToken(token.DOUBLE_GREATER_EQUAL)
+			} else { //Handle ">>"
+				addToken(token.DOUBLE_GREATER)
+			}
+		} else if sc.match('=') { //Handle ">="
 			addToken(token.GREATER_EQUAL)
-		} else if sc.match('>') { //handle ">>"
-			addToken(token.DOUBLE_GREATER)
 		} else {
 			addToken(token.GREATER)
 		}
@@ -485,11 +523,17 @@ func (sc *Scanner) scanToken() error {
 			if multiLineCommentErr != nil {
 				return multiLineCommentErr
 			}
+		} else if sc.match('=') {
+			addToken(token.SLASH_EQUAL)
 		} else {
 			addToken(token.SLASH)
 		}
 	case '%':
-		addToken(token.PERCENT)
+		if sc.match('=') { //Handle "%="
+			addToken(token.PERCENT_EQUAL)
+		} else {
+			addToken(token.PERCENT)
+		}
 
 	case '\n':
 		foundWhitespaceChar = true

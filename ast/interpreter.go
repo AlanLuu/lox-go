@@ -124,6 +124,8 @@ func (i *Interpreter) evaluate(expr any) (any, error) {
 		return i.visitAssertStmt(expr)
 	case Assign:
 		return i.visitAssignExpr(expr)
+	case CompoundAssign:
+		return i.visitCompoundAssignExpr(expr)
 	case BigNum:
 		return i.visitBigNumExpr(expr)
 	case Block:
@@ -184,6 +186,10 @@ func (i *Interpreter) evaluate(expr any) (any, error) {
 		return i.visitReturnStmt(expr)
 	case Set:
 		return i.visitSetExpr(expr)
+	case CompoundSet:
+		return i.visitCompoundSetExpr(expr)
+	case CompoundSetObject:
+		return i.visitCompoundSetObjectExpr(expr)
 	case SetObject:
 		return i.visitSetObjectExpr(expr)
 	case String:
@@ -668,6 +674,8 @@ func (i *Interpreter) Resolve(expr Expr, depth int) {
 	switch expr := expr.(type) {
 	case Assign:
 		i.locals[expr.Name] = depth
+	case CompoundAssign:
+		i.locals[expr.Name] = depth
 	case Variable:
 		i.locals[expr.Name] = depth
 	default:
@@ -701,6 +709,78 @@ func (i *Interpreter) visitAssignExpr(expr Assign) (any, error) {
 		}
 	}
 	return value, nil
+}
+
+// Helper to evaluate the value of a compound assignment expression.
+// Returns the value to assign, whether to assign, and an error if any.
+func (i *Interpreter) compoundAssignmentValue(
+	left any,
+	operator *token.Token,
+	right Expr,
+) (any, bool, error) {
+	switch operator.TokenType {
+	case token.AND_EQUAL:
+		if !i.isTruthy(left) {
+			return left, false, nil
+		}
+		value, err := i.evaluate(right)
+		return value, true, err
+	case token.OR_EQUAL:
+		if i.isTruthy(left) {
+			return left, false, nil
+		}
+		value, err := i.evaluate(right)
+		return value, true, err
+	}
+
+	var binaryOperatorType token.TokenType
+	switch operator.TokenType {
+	case token.PLUS_EQUAL:
+		binaryOperatorType = token.PLUS
+	case token.MINUS_EQUAL:
+		binaryOperatorType = token.MINUS
+	case token.STAR_EQUAL:
+		binaryOperatorType = token.STAR
+	case token.SLASH_EQUAL:
+		binaryOperatorType = token.SLASH
+	case token.PERCENT_EQUAL:
+		binaryOperatorType = token.PERCENT
+	case token.DOUBLE_STAR_EQUAL:
+		binaryOperatorType = token.DOUBLE_STAR
+	case token.DOUBLE_LESS_EQUAL:
+		binaryOperatorType = token.DOUBLE_LESS
+	case token.DOUBLE_GREATER_EQUAL:
+		binaryOperatorType = token.DOUBLE_GREATER
+	case token.AMPERSAND_EQUAL:
+		binaryOperatorType = token.AMPERSAND
+	case token.CARET_EQUAL:
+		binaryOperatorType = token.CARET
+	case token.PIPE_EQUAL:
+		binaryOperatorType = token.PIPE
+	default:
+		return nil, false, loxerror.RuntimeError(operator, "Unknown compound assignment operator.")
+	}
+
+	binaryOperator := *operator
+	binaryOperator.TokenType = binaryOperatorType
+	value, err := i.visitBinaryExpr(Binary{
+		Left:     Literal{Value: left},
+		Operator: &binaryOperator,
+		Right:    right,
+	})
+	return value, true, err
+}
+
+func (i *Interpreter) visitCompoundAssignExpr(expr CompoundAssign) (any, error) {
+	left, leftErr := i.evaluate(Variable{Name: expr.Name})
+	if leftErr != nil {
+		return nil, leftErr
+	}
+	value, shouldAssign, valueErr := i.compoundAssignmentValue(left, expr.Operator, expr.Value)
+	if valueErr != nil || !shouldAssign {
+		return value, valueErr
+	}
+	return i.visitAssignExpr(Assign{Name: expr.Name, Value: Literal{Value: value}})
 }
 
 func (i *Interpreter) visitBigNumExpr(expr BigNum) (any, error) {
@@ -1829,7 +1909,11 @@ func (i *Interpreter) visitExpressionStmt(stmt Expression) (any, error) {
 		_, isAssign := stmt.Expression.(Assign)
 		_, isSet := stmt.Expression.(Set)
 		_, isSetObject := stmt.Expression.(SetObject)
-		if !isAssign && !isSet && !isSetObject {
+		_, isCompoundAssign := stmt.Expression.(CompoundAssign)
+		_, isCompoundSet := stmt.Expression.(CompoundSet)
+		_, isCompoundSetObject := stmt.Expression.(CompoundSetObject)
+		if !isAssign && !isSet && !isSetObject && !isCompoundAssign &&
+			!isCompoundSet && !isCompoundSetObject {
 			printResultExpressionStmt(value)
 		}
 	}
@@ -2750,6 +2834,145 @@ func (i *Interpreter) visitSetExpr(expr Set) (any, error) {
 		})
 	}
 	return nil, loxerror.RuntimeError(expr.Name, "Only classes and instances have properties that can be set.")
+}
+
+func (i *Interpreter) visitCompoundSetExpr(expr CompoundSet) (any, error) {
+	obj, objErr := i.evaluate(expr.Object)
+	if objErr != nil {
+		return nil, objErr
+	}
+	switch obj.(type) {
+	case *LoxInstance, *LoxClass:
+	default:
+		return nil, loxerror.RuntimeError(expr.Name,
+			"Only classes and instances have properties that can be set.")
+	}
+
+	left, leftErr := i.evaluate(Get{
+		Object: Literal{Value: obj},
+		Name:   expr.Name,
+	})
+	if leftErr != nil {
+		return nil, leftErr
+	}
+	value, shouldAssign, valueErr := i.compoundAssignmentValue(left, expr.Operator, expr.Value)
+	if valueErr != nil || !shouldAssign {
+		return value, valueErr
+	}
+	return i.visitSetExpr(Set{
+		Object: Literal{Value: obj},
+		Name:   expr.Name,
+		Value:  Literal{Value: value},
+	})
+}
+
+func (i *Interpreter) visitCompoundSetObjectExpr(expr CompoundSetObject) (any, error) {
+	indexes := list.NewList[any]()
+	defer indexes.Clear()
+
+	node := expr.Object
+	for index, ok := node.(Index); ok; {
+		indexVal, indexValErr := i.evaluate(index.Index)
+		if indexValErr != nil {
+			return nil, indexValErr
+		}
+		indexes.Add(indexVal)
+		node = index.IndexElement
+		index, ok = node.(Index)
+	}
+
+	current, currentErr := i.evaluate(node)
+	if currentErr != nil {
+		return nil, currentErr
+	}
+	const assignErrMsg = "Can only assign to buffer, dictionary, and list indexes."
+	switch current.(type) {
+	case *LoxBuffer, *LoxDict, *LoxList:
+	default:
+		return nil, loxerror.RuntimeError(expr.Name, assignErrMsg)
+	}
+
+	for loopIndex := len(indexes) - 1; loopIndex >= 0; loopIndex-- {
+		index := indexes[loopIndex]
+		isFinal := loopIndex == 0
+
+		switch container := current.(type) {
+		case *LoxBuffer:
+			if !isFinal {
+				return nil, loxerror.RuntimeError(expr.Name, BufferNestedElementErrMsg)
+			}
+			idx, ok := index.(int64)
+			if !ok {
+				return nil, loxerror.RuntimeError(expr.Name, BufferIndexMustBeWholeNum(index))
+			}
+			if idx < 0 || idx >= container.Length() {
+				return nil, loxerror.RuntimeError(expr.Name, BufferIndexOutOfRange(idx))
+			}
+			left := container.elements[idx]
+			value, shouldAssign, valueErr := i.compoundAssignmentValue(
+				left, expr.Operator, expr.Value,
+			)
+			if valueErr != nil || !shouldAssign {
+				return value, valueErr
+			}
+			if setErr := container.setIndex(idx, value); setErr != nil {
+				return nil, loxerror.RuntimeError(expr.Name, setErr.Error())
+			}
+			return value, nil
+		case *LoxDict:
+			if isFinal {
+				canBeKey, keyErr := CanBeDictKeyCheck(index)
+				if !canBeKey {
+					return nil, loxerror.RuntimeError(expr.Name, keyErr)
+				}
+				left, getErr := container.Index(index)
+				if getErr != nil {
+					return nil, loxerror.RuntimeError(expr.Name, getErr.Error())
+				}
+				value, shouldAssign, valueErr := i.compoundAssignmentValue(
+					left, expr.Operator, expr.Value,
+				)
+				if valueErr != nil || !shouldAssign {
+					return value, valueErr
+				}
+				container.setKeyValue(index, value)
+				return value, nil
+			}
+			keyValue, ok := container.getValueByKey(index)
+			if !ok {
+				return nil, loxerror.RuntimeError(expr.Name, assignErrMsg)
+			}
+			current = keyValue
+		case *LoxList:
+			idx, ok := index.(int64)
+			if !ok {
+				return nil, loxerror.RuntimeError(expr.Name, ListIndexMustBeWholeNum(index))
+			}
+			originalIdx := idx
+			if idx < 0 {
+				idx += int64(len(container.elements))
+			}
+			if idx < 0 || idx >= int64(len(container.elements)) {
+				return nil, loxerror.RuntimeError(expr.Name, ListIndexOutOfRange(originalIdx))
+			}
+			if isFinal {
+				left := container.elements[idx]
+				value, shouldAssign, valueErr := i.compoundAssignmentValue(
+					left, expr.Operator, expr.Value,
+				)
+				if valueErr != nil || !shouldAssign {
+					return value, valueErr
+				}
+				container.elements[idx] = value
+				return value, nil
+			}
+			current = container.elements[idx]
+		default:
+			return nil, loxerror.RuntimeError(expr.Name, assignErrMsg)
+		}
+	}
+
+	return nil, loxerror.RuntimeError(expr.Name, assignErrMsg)
 }
 
 func (i *Interpreter) visitSetObjectExpr(expr SetObject) (any, error) {

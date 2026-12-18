@@ -18,6 +18,12 @@ type Assign struct {
 	Value Expr
 }
 
+type CompoundAssign struct {
+	Name     *token.Token
+	Operator *token.Token
+	Value    Expr
+}
+
 type BigNum struct {
 	NumStr  string
 	IsFloat bool
@@ -190,6 +196,20 @@ type Set struct {
 	Object Expr
 	Name   *token.Token
 	Value  Expr
+}
+
+type CompoundSet struct {
+	Object   Expr
+	Name     *token.Token
+	Operator *token.Token
+	Value    Expr
+}
+
+type CompoundSetObject struct {
+	Object   Expr
+	Name     *token.Token
+	Operator *token.Token
+	Value    Expr
 }
 
 type SetObject struct {
