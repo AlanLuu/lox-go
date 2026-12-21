@@ -147,6 +147,12 @@ type Index struct {
 	IsSlice      bool
 }
 
+type Increment struct {
+	Target   Expr
+	Operator *token.Token
+	IsPrefix bool
+}
+
 type List struct {
 	Elements list.List[Expr]
 }

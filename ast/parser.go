@@ -21,6 +21,22 @@ func NewParser(tokens list.List[*token.Token]) *Parser {
 	return &Parser{tokens, 0, 0, 0}
 }
 
+// Purpose of this function is to unwrap any nested grouping expressions to get to
+// the underlying expression. This is useful for assignment targets, where we want
+// to ensure that we are assigning to the actual variable or property, not a
+// grouped expression. A grouped expression is an expression that is wrapped in
+// parentheses, e.g., (a + b). In the context of assignment, we want to ignore
+// these groupings and get to the actual variable or property being assigned to.
+func unwrapGrouping(expr Expr) Expr {
+	for {
+		grouping, ok := expr.(Grouping)
+		if !ok {
+			return expr
+		}
+		expr = grouping.Expression
+	}
+}
+
 func (p *Parser) advance() *token.Token {
 	if !p.isAtEnd() {
 		p.current++
@@ -309,6 +325,15 @@ func (p *Parser) call() (Expr, error) {
 				Index:        index,
 				IndexEnd:     indexEnd,
 				IsSlice:      isSlice,
+			}
+		} else if p.match(token.PLUS_PLUS, token.MINUS_MINUS) {
+			operator := p.previous()
+			target := unwrapGrouping(expr)
+			switch target.(type) {
+			case Variable, Get, Index:
+				expr = Increment{Target: target, Operator: operator}
+			default:
+				return nil, p.error(operator, "Invalid increment or decrement target.")
 			}
 		} else {
 			break
@@ -629,8 +654,9 @@ func (p *Parser) expressionStatement() (Stmt, error) {
 	_, isCompoundAssign := expr.(CompoundAssign)
 	_, isCompoundSet := expr.(CompoundSet)
 	_, isCompoundSetObject := expr.(CompoundSetObject)
+	_, isIncrement := expr.(Increment)
 	if !util.StdinFromTerminal() || isAssign || isSet || isSetObject ||
-		isCompoundAssign || isCompoundSet || isCompoundSetObject {
+		isCompoundAssign || isCompoundSet || isCompoundSetObject || isIncrement {
 		_, consumeErr := p.consume(token.SEMICOLON, "Expected ';' after expression.")
 		if consumeErr != nil {
 			return nil, consumeErr
@@ -1614,6 +1640,20 @@ func (p *Parser) ternary() (Expr, error) {
 }
 
 func (p *Parser) unary() (Expr, error) {
+	if p.match(token.PLUS_PLUS, token.MINUS_MINUS) {
+		operator := p.previous()
+		right, unaryErr := p.unary()
+		if unaryErr != nil {
+			return nil, unaryErr
+		}
+		target := unwrapGrouping(right)
+		switch target.(type) {
+		case Variable, Get, Index:
+			return Increment{Target: target, Operator: operator, IsPrefix: true}, nil
+		default:
+			return nil, p.error(operator, "Invalid increment or decrement target.")
+		}
+	}
 	if p.match(token.BANG, token.MINUS, token.TILDE) {
 		operator := p.previous()
 		right, unaryErr := p.unary()

@@ -448,13 +448,17 @@ func (sc *Scanner) scanToken() error {
 			addToken(token.CARET)
 		}
 	case '-':
-		if sc.match('=') { //Handle "-="
+		if sc.match('-') {
+			addToken(token.MINUS_MINUS)
+		} else if sc.match('=') { //Handle "-="
 			addToken(token.MINUS_EQUAL)
 		} else {
 			addToken(token.MINUS)
 		}
 	case '+':
-		if sc.match('=') { //Handle "+="
+		if sc.match('+') {
+			addToken(token.PLUS_PLUS)
+		} else if sc.match('=') { //Handle "+="
 			addToken(token.PLUS_EQUAL)
 		} else {
 			addToken(token.PLUS)

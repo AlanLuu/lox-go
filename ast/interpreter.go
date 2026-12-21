@@ -172,6 +172,8 @@ func (i *Interpreter) evaluate(expr any) (any, error) {
 		return i.visitIncludeStmt(expr)
 	case Index:
 		return i.visitIndexExpr(expr)
+	case Increment:
+		return i.visitIncrementExpr(expr)
 	case List:
 		return i.visitListExpr(expr)
 	case Loop:
@@ -781,6 +783,90 @@ func (i *Interpreter) visitCompoundAssignExpr(expr CompoundAssign) (any, error) 
 		return value, valueErr
 	}
 	return i.visitAssignExpr(Assign{Name: expr.Name, Value: Literal{Value: value}})
+}
+
+// Helper function to increment or decrement a numeric value based on the operator
+func incrementNumericValue(value any, operator token.TokenType) any {
+	var delta int64 = 1
+	if operator == token.MINUS_MINUS {
+		delta = -1
+	}
+	switch value := value.(type) {
+	case int64:
+		return value + delta
+	case float64:
+		return value + float64(delta)
+	case *big.Int:
+		return new(big.Int).Add(value, big.NewInt(delta))
+	case *big.Float:
+		return new(big.Float).Add(value, new(big.Float).SetInt64(delta))
+	case bool:
+		if value {
+			return delta + 1
+		}
+		return delta
+	case nil:
+		return delta
+	default:
+		return math.NaN()
+	}
+}
+
+// Helper function to determine the result of an increment operation based on
+// whether it's a prefix or postfix increment
+func incrementResult(oldValue any, newValue any, isPrefix bool) any {
+	if isPrefix {
+		return newValue
+	}
+	return oldValue
+}
+
+func (i *Interpreter) visitIncrementExpr(expr Increment) (any, error) {
+	switch target := expr.Target.(type) {
+	case Variable:
+		oldValue, oldErr := i.evaluate(target)
+		if oldErr != nil {
+			return nil, oldErr
+		}
+		newValue := incrementNumericValue(oldValue, expr.Operator.TokenType)
+		_, setErr := i.visitAssignExpr(Assign{
+			Name:  target.Name,
+			Value: Literal{Value: newValue},
+		})
+		if setErr != nil {
+			return nil, setErr
+		}
+		return incrementResult(oldValue, newValue, expr.IsPrefix), nil
+	case Get:
+		object, objectErr := i.evaluate(target.Object)
+		if objectErr != nil {
+			return nil, objectErr
+		}
+		oldValue, oldErr := i.evaluate(Get{
+			Object: Literal{Value: object},
+			Name:   target.Name,
+		})
+		if oldErr != nil {
+			return nil, oldErr
+		}
+		newValue := incrementNumericValue(oldValue, expr.Operator.TokenType)
+		_, setErr := i.visitSetExpr(Set{
+			Object: Literal{Value: object},
+			Name:   target.Name,
+			Value:  Literal{Value: newValue},
+		})
+		if setErr != nil {
+			return nil, setErr
+		}
+		return incrementResult(oldValue, newValue, expr.IsPrefix), nil
+	case Index:
+		return i.updateIndexedTarget(target, target.Bracket, func(oldValue any) (any, any, bool, error) {
+			newValue := incrementNumericValue(oldValue, expr.Operator.TokenType)
+			return newValue, incrementResult(oldValue, newValue, expr.IsPrefix), true, nil
+		})
+	default:
+		return nil, loxerror.RuntimeError(expr.Operator, "Invalid increment or decrement target.")
+	}
 }
 
 func (i *Interpreter) visitBigNumExpr(expr BigNum) (any, error) {
@@ -1912,8 +1998,9 @@ func (i *Interpreter) visitExpressionStmt(stmt Expression) (any, error) {
 		_, isCompoundAssign := stmt.Expression.(CompoundAssign)
 		_, isCompoundSet := stmt.Expression.(CompoundSet)
 		_, isCompoundSetObject := stmt.Expression.(CompoundSetObject)
+		_, isIncrement := stmt.Expression.(Increment)
 		if !isAssign && !isSet && !isSetObject && !isCompoundAssign &&
-			!isCompoundSet && !isCompoundSetObject {
+			!isCompoundSet && !isCompoundSetObject && !isIncrement {
 			printResultExpressionStmt(value)
 		}
 	}
@@ -2867,16 +2954,32 @@ func (i *Interpreter) visitCompoundSetExpr(expr CompoundSet) (any, error) {
 }
 
 func (i *Interpreter) visitCompoundSetObjectExpr(expr CompoundSetObject) (any, error) {
-	indexes := list.NewList[any]()
-	defer indexes.Clear()
+	return i.updateIndexedTarget(expr.Object, expr.Name, func(left any) (any, any, bool, error) {
+		value, shouldAssign, valueErr := i.compoundAssignmentValue(left, expr.Operator, expr.Value)
+		return value, value, shouldAssign, valueErr
+	})
+}
 
-	node := expr.Object
+// Updates the value at the indexed target (e.g., a list, dictionary, or buffer index)
+// using the provided update function. Traverses the index expressions to reach the
+// final target and performs the update and assignment operation
+func (i *Interpreter) updateIndexedTarget(
+	object Expr,
+	name *token.Token,
+
+	// The update function takes the current value at the indexed target and returns:
+	// - the new value to assign to the indexed target
+	// - the result of the expression (which may be different from the new value)
+	// - a boolean indicating whether to perform the assignment
+	// - an error if any occurred during evaluation
+	update func(any) (any, any, bool, error),
+) (any, error) {
+	indexExpressions := list.NewList[Index]()
+	defer indexExpressions.Clear()
+
+	node := object
 	for index, ok := node.(Index); ok; {
-		indexVal, indexValErr := i.evaluate(index.Index)
-		if indexValErr != nil {
-			return nil, indexValErr
-		}
-		indexes.Add(indexVal)
+		indexExpressions.Add(index)
 		node = index.IndexElement
 		index, ok = node.(Index)
 	}
@@ -2885,94 +2988,88 @@ func (i *Interpreter) visitCompoundSetObjectExpr(expr CompoundSetObject) (any, e
 	if currentErr != nil {
 		return nil, currentErr
 	}
+
 	const assignErrMsg = "Can only assign to buffer, dictionary, and list indexes."
-	switch current.(type) {
-	case *LoxBuffer, *LoxDict, *LoxList:
-	default:
-		return nil, loxerror.RuntimeError(expr.Name, assignErrMsg)
+
+	// Helper to perform the update and assignment operation
+	updateAndSet := func(left any, set func(any) error) (any, error) {
+		value, result, shouldAssign, updateErr := update(left)
+		if updateErr != nil || !shouldAssign {
+			return result, updateErr
+		}
+		if setErr := set(value); setErr != nil {
+			return nil, loxerror.RuntimeError(name, setErr.Error())
+		}
+		return result, nil
 	}
 
-	for loopIndex := len(indexes) - 1; loopIndex >= 0; loopIndex-- {
-		index := indexes[loopIndex]
-		isFinal := loopIndex == 0
+	for pathIndex := len(indexExpressions) - 1; pathIndex >= 0; pathIndex-- {
+		index, indexErr := i.evaluate(indexExpressions[pathIndex].Index)
+		if indexErr != nil {
+			return nil, indexErr
+		}
+		isFinal := pathIndex == 0
 
 		switch container := current.(type) {
 		case *LoxBuffer:
 			if !isFinal {
-				return nil, loxerror.RuntimeError(expr.Name, BufferNestedElementErrMsg)
+				return nil, loxerror.RuntimeError(name, BufferNestedElementErrMsg)
 			}
 			idx, ok := index.(int64)
 			if !ok {
-				return nil, loxerror.RuntimeError(expr.Name, BufferIndexMustBeWholeNum(index))
+				return nil, loxerror.RuntimeError(name, BufferIndexMustBeWholeNum(index))
 			}
 			if idx < 0 || idx >= container.Length() {
-				return nil, loxerror.RuntimeError(expr.Name, BufferIndexOutOfRange(idx))
+				return nil, loxerror.RuntimeError(name, BufferIndexOutOfRange(idx))
 			}
-			left := container.elements[idx]
-			value, shouldAssign, valueErr := i.compoundAssignmentValue(
-				left, expr.Operator, expr.Value,
-			)
-			if valueErr != nil || !shouldAssign {
-				return value, valueErr
-			}
-			if setErr := container.setIndex(idx, value); setErr != nil {
-				return nil, loxerror.RuntimeError(expr.Name, setErr.Error())
-			}
-			return value, nil
+			return updateAndSet(container.elements[idx], func(value any) error {
+				return container.setIndex(idx, value)
+			})
 		case *LoxDict:
 			if isFinal {
 				canBeKey, keyErr := CanBeDictKeyCheck(index)
 				if !canBeKey {
-					return nil, loxerror.RuntimeError(expr.Name, keyErr)
+					return nil, loxerror.RuntimeError(name, keyErr)
 				}
 				left, getErr := container.Index(index)
 				if getErr != nil {
-					return nil, loxerror.RuntimeError(expr.Name, getErr.Error())
+					return nil, loxerror.RuntimeError(name, getErr.Error())
 				}
-				value, shouldAssign, valueErr := i.compoundAssignmentValue(
-					left, expr.Operator, expr.Value,
-				)
-				if valueErr != nil || !shouldAssign {
-					return value, valueErr
-				}
-				container.setKeyValue(index, value)
-				return value, nil
+				return updateAndSet(left, func(value any) error {
+					container.setKeyValue(index, value)
+					return nil
+				})
 			}
 			keyValue, ok := container.getValueByKey(index)
 			if !ok {
-				return nil, loxerror.RuntimeError(expr.Name, assignErrMsg)
+				return nil, loxerror.RuntimeError(name, assignErrMsg)
 			}
 			current = keyValue
 		case *LoxList:
 			idx, ok := index.(int64)
 			if !ok {
-				return nil, loxerror.RuntimeError(expr.Name, ListIndexMustBeWholeNum(index))
+				return nil, loxerror.RuntimeError(name, ListIndexMustBeWholeNum(index))
 			}
 			originalIdx := idx
 			if idx < 0 {
 				idx += int64(len(container.elements))
 			}
 			if idx < 0 || idx >= int64(len(container.elements)) {
-				return nil, loxerror.RuntimeError(expr.Name, ListIndexOutOfRange(originalIdx))
+				return nil, loxerror.RuntimeError(name, ListIndexOutOfRange(originalIdx))
 			}
 			if isFinal {
-				left := container.elements[idx]
-				value, shouldAssign, valueErr := i.compoundAssignmentValue(
-					left, expr.Operator, expr.Value,
-				)
-				if valueErr != nil || !shouldAssign {
-					return value, valueErr
-				}
-				container.elements[idx] = value
-				return value, nil
+				return updateAndSet(container.elements[idx], func(value any) error {
+					container.elements[idx] = value
+					return nil
+				})
 			}
 			current = container.elements[idx]
 		default:
-			return nil, loxerror.RuntimeError(expr.Name, assignErrMsg)
+			return nil, loxerror.RuntimeError(name, assignErrMsg)
 		}
 	}
 
-	return nil, loxerror.RuntimeError(expr.Name, assignErrMsg)
+	return nil, loxerror.RuntimeError(name, assignErrMsg)
 }
 
 func (i *Interpreter) visitSetObjectExpr(expr SetObject) (any, error) {

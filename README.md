@@ -861,6 +861,7 @@ This will create an executable binary called `lox` on Linux/macOS and `lox.exe` 
 - ~~Expressions such as `1 + 1` that are typed into the REPL are evaluated and their results are displayed, with no need for semicolons at the end~~
     - ~~Assignment expressions still require semicolons when typed into the REPL as standalone expressions, like `x = 0;`, `x += 1;`, `object.property ||= value;`, and `list[index] = value;`~~
     - Compound assignment is supported for variables, object properties, and buffer, dictionary, and list indexes with `+=`, `-=`, `*=`, `/=`, `%=`, `**=`, `<<=`, `>>=`, `&=`, `^=`, `|=`, `&&=`, and `||=`; the logical operators short-circuit
+    - Prefix and postfix `++` and `--` expressions are supported for variables, object properties, and buffer, dictionary, and list indexes; postfix expressions return the original value, while prefix expressions return the updated value
 
 # Running Lox code on interpreter startup
 - Lox files can be included in the `loxcode` directory, which will cause them to be embedded in the final interpreter executable and executed every time the interpreter starts with the `--enable-loxcode` flag enabled

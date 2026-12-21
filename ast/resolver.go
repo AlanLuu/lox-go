@@ -86,6 +86,8 @@ func (r *Resolver) resolveExpr(expr Expr) error {
 		return r.visitGroupingExpr(expr)
 	case Index:
 		return r.visitIndexExpr(expr)
+	case Increment:
+		return r.visitIncrementExpr(expr)
 	case List:
 		return r.visitListExpr(expr)
 	case Literal:
@@ -428,6 +430,17 @@ func (r *Resolver) visitIndexExpr(expr Index) error {
 		return resolveErr
 	}
 	return r.resolveExpr(expr.IndexEnd)
+}
+
+func (r *Resolver) visitIncrementExpr(expr Increment) error {
+	resolveErr := r.resolveExpr(expr.Target)
+	if resolveErr != nil {
+		return resolveErr
+	}
+	if variable, ok := expr.Target.(Variable); ok {
+		r.resolveLocal(Assign{Name: variable.Name}, variable.Name)
+	}
+	return nil
 }
 
 func (r *Resolver) visitListExpr(expr List) error {
