@@ -53,6 +53,10 @@ HTTP request objects have the following methods associated with them:
 - `request.bearerAuth(token)`, which sets the Authorization header to use Bearer authentication
 - `request.body(buffer/dict/string/urlvalues)`
 - `request.bodyClear()`
+- `request.chrome([version])`
+- `request.firefox([version])`
+- `request.edge([version])`
+- `request.safari([version])`
 - `request.contentLength(length)`
 - `request.contentType(type)`
 - `request.cookieClear()`

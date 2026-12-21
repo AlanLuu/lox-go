@@ -164,6 +164,7 @@ func (l *LoxHTTPRequest) Get(name *token.Token) (any, error) {
 		errStr := fmt.Sprintf("Argument to 'http request.%v' must be an %v.", methodName, theType)
 		return nil, loxerror.RuntimeError(name, errStr)
 	}
+	const userAgentHeader = util.UserAgentHeader
 	switch methodName {
 	case "basicAuth":
 		return requestFunc(2, func(_ *Interpreter, args list.List[any]) (any, error) {
@@ -216,6 +217,92 @@ func (l *LoxHTTPRequest) Get(name *token.Token) (any, error) {
 	case "bodyClear":
 		return requestFunc(0, func(_ *Interpreter, _ list.List[any]) (any, error) {
 			l.setBodyToReader(nil)
+			return l, nil
+		})
+	case "chrome":
+		return requestFunc(-1, func(_ *Interpreter, args list.List[any]) (any, error) {
+			argsLen := len(args)
+			switch argsLen {
+			case 0:
+				l.header().Set(userAgentHeader, util.DefaultChromeUserAgent())
+			case 1:
+				if arg, ok := args[0].(int64); ok {
+					l.header().Set(userAgentHeader, util.ChromeUserAgent(arg))
+				} else {
+					return argMustBeTypeAn("integer")
+				}
+			default:
+				return nil, loxerror.RuntimeError(name,
+					fmt.Sprintf("Expected 0 or 1 arguments but got %v.", argsLen))
+			}
+			return l, nil
+		})
+	case "firefox":
+		return requestFunc(-1, func(_ *Interpreter, args list.List[any]) (any, error) {
+			argsLen := len(args)
+			switch argsLen {
+			case 0:
+				l.header().Set(userAgentHeader, util.DefaultFirefoxUserAgent())
+			case 1:
+				if arg, ok := args[0].(int64); ok {
+					l.header().Set(userAgentHeader, util.FirefoxUserAgent(arg))
+				} else {
+					return argMustBeTypeAn("integer")
+				}
+			default:
+				return nil, loxerror.RuntimeError(name,
+					fmt.Sprintf("Expected 0 or 1 arguments but got %v.", argsLen))
+			}
+			return l, nil
+		})
+	case "edge":
+		return requestFunc(-1, func(_ *Interpreter, args list.List[any]) (any, error) {
+			argsLen := len(args)
+			switch argsLen {
+			case 0:
+				l.header().Set(userAgentHeader, util.DefaultEdgeUserAgent())
+			case 1:
+				if arg, ok := args[0].(int64); ok {
+					l.header().Set(userAgentHeader, util.EdgeUserAgent(arg))
+				} else {
+					return argMustBeTypeAn("integer")
+				}
+			default:
+				return nil, loxerror.RuntimeError(name,
+					fmt.Sprintf("Expected 0 or 1 arguments but got %v.", argsLen))
+			}
+			return l, nil
+		})
+	case "safari":
+		return requestFunc(-1, func(_ *Interpreter, args list.List[any]) (any, error) {
+			argsLen := len(args)
+			switch argsLen {
+			case 0:
+				l.header().Set(userAgentHeader, util.DefaultSafariUserAgent())
+			case 1:
+				switch arg := args[0].(type) {
+				case int64:
+					l.header().Set(
+						userAgentHeader,
+						util.SafariUserAgent(fmt.Sprint(arg)+".0"),
+					)
+				case float64:
+					l.header().Set(
+						userAgentHeader,
+						util.SafariUserAgent(fmt.Sprintf("%.1f", arg)),
+					)
+				case *LoxString:
+					l.header().Set(
+						userAgentHeader,
+						util.SafariUserAgent(arg.str),
+					)
+				default:
+					return argMustBeTypeAn("integer, float, or string")
+				}
+			default:
+				return nil, loxerror.RuntimeError(name,
+					fmt.Sprintf("Expected 0 or 1 arguments but got %v.", argsLen))
+			}
 			return l, nil
 		})
 	case "contentLength":
@@ -631,7 +718,7 @@ func (l *LoxHTTPRequest) Get(name *token.Token) (any, error) {
 	case "userAgent":
 		return requestFunc(1, func(_ *Interpreter, args list.List[any]) (any, error) {
 			if loxStr, ok := args[0].(*LoxString); ok {
-				l.header().Set("User-Agent", loxStr.str)
+				l.header().Set(userAgentHeader, loxStr.str)
 				return l, nil
 			}
 			return argMustBeType("string")
