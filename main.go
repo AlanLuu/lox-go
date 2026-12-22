@@ -218,11 +218,15 @@ func interactiveMode(interpreter *ast.Interpreter) int {
 	outer:
 		for {
 			var program strings.Builder
-			scopeLevel := 0
+			var inputState util.ReplInputState
 			for {
-				if scopeLevel > 0 {
-					indent := strings.Repeat(" ", numSpacesIndent*scopeLevel)
-					l.SetPrompt(NEXT_LINE_PROMPT + indent)
+				if inputState.Incomplete {
+					if inputState.UnclosedString {
+						l.SetPrompt("string" + NEXT_LINE_PROMPT)
+					} else {
+						indent := strings.Repeat(" ", numSpacesIndent*inputState.Depth)
+						l.SetPrompt(NEXT_LINE_PROMPT + indent)
+					}
 				} else {
 					l.SetPrompt(PROMPT)
 				}
@@ -235,16 +239,15 @@ func interactiveMode(interpreter *ast.Interpreter) int {
 				}
 
 				if len(userInput) == 0 {
-					if scopeLevel > 0 {
+					if inputState.Incomplete {
 						program.WriteByte('\n')
 					}
 					continue
 				}
 				userInput = strings.TrimSpace(userInput)
 				program.WriteString(userInput)
-				leftBraceCount, rightBraceCount := util.CountBraces(userInput)
-				scopeLevel += (leftBraceCount - rightBraceCount)
-				if scopeLevel <= 0 {
+				inputState = util.AnalyzeReplInput(program.String())
+				if inputState.Mismatched || !inputState.Incomplete {
 					break
 				}
 				program.WriteByte('\n')
